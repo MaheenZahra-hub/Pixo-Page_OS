@@ -8,8 +8,10 @@ import VisualizerPage from './components/VisualizerPage.jsx';
 import ComparisonPage from './components/ComparisonPage.jsx';
 import VivaPage from './components/VivaPage.jsx';
 
-import { simulateFIFO, simulateLRU, simulateOptimal } from './utils/algorithms.js';
+import { runSimulationFromPython, simulateFIFO } from './utils/algorithms.js';
 import { sfx } from './utils/sound.js';
+
+const DEFAULT_PAGES = [7, 0, 1, 2, 0, 3, 0, 4, 2, 3, 0, 3, 2];
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('welcome');
@@ -18,6 +20,10 @@ export default function App() {
   const [rawInput, setRawInput] = useState('7, 0, 1, 2, 0, 3, 0, 4, 2, 3, 0, 3, 2');
   const [frameCount, setFrameCount] = useState(3);
   const [algorithm, setAlgorithm] = useState('FIFO');
+
+  const [simulationData, setSimulationData] = useState(() =>
+    simulateFIFO(DEFAULT_PAGES, 3)
+  );
 
   const [currentStep, setCurrentStep] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -29,18 +35,27 @@ export default function App() {
     return matches ? matches.map(Number) : [7, 0, 1, 2, 0, 3];
   }, [rawInput]);
 
-  // Execute algorithm simulation
-  const simulationData = useMemo(() => {
-    if (parsedPages.length === 0) return { steps: [], hits: 0, faults: 0, total: 0 };
-    if (algorithm === 'FIFO') return simulateFIFO(parsedPages, frameCount);
-    if (algorithm === 'LRU') return simulateLRU(parsedPages, frameCount);
-    return simulateOptimal(parsedPages, frameCount);
-  }, [parsedPages, frameCount, algorithm]);
-
+  // Execute algorithm simulation via Python backend (with local fallback)
   useEffect(() => {
+    let active = true;
     setCurrentStep(0);
     setIsPlaying(false);
-  }, [rawInput, frameCount, algorithm]);
+
+    if (parsedPages.length === 0) {
+      setSimulationData({ steps: [], hits: 0, faults: 0, total: 0 });
+      return () => {
+        active = false;
+      };
+    }
+
+    runSimulationFromPython(parsedPages, frameCount, algorithm).then((data) => {
+      if (active) setSimulationData(data);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [parsedPages, frameCount, algorithm]);
 
   useEffect(() => {
     let timer = null;

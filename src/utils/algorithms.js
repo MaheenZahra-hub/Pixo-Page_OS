@@ -1,3 +1,5 @@
+const API_BASE = 'http://127.0.0.1:8000/api';
+
 export function simulateFIFO(pages, frameCount) {
   const frames = [];
   const arrivalStep = {};
@@ -88,7 +90,7 @@ export function simulateLRU(pages, frameCount) {
         evicted = frames[lruPageIndex];
         frames[lruPageIndex] = page;
         targetIndex = lruPageIndex;
-        reason = `FAULT: Memory full. Backward scan found Page ${evicted} was least recently used (last seen at Step #${oldestAccess + 1}) → Replaced in Slot ${targetIndex}.`;
+        reason = `FAULT: Memory full. Backward scan found Page ${evicted} was least recently used (last seen at Step #${oldestAccess + 1}) -> Replaced in Slot ${targetIndex}.`;
       }
     }
     steps.push({
@@ -150,7 +152,7 @@ export function simulateOptimal(pages, frameCount) {
           furthestNextUse === Infinity
             ? `Page ${evicted} is never referenced again`
             : `Page ${evicted} isn't needed until Step #${furthestNextUse + 1}`;
-        reason = `FAULT: Memory full. Future lookahead shows ${futureNote} → Evicted from Slot ${targetIndex}.`;
+        reason = `FAULT: Memory full. Future lookahead shows ${futureNote} -> Evicted from Slot ${targetIndex}.`;
       }
     }
     steps.push({
@@ -164,4 +166,86 @@ export function simulateOptimal(pages, frameCount) {
     });
   });
   return { steps, hits, faults, total: pages.length };
+}
+
+export async function runSimulationFromPython(pages, frameCount, algorithm) {
+  try {
+    const res = await fetch(`${API_BASE}/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pages, frameCount, algorithm }),
+    });
+    if (!res.ok) throw new Error('API response not ok');
+    return await res.json();
+  } catch {
+    if (pages.length === 0) return { steps: [], hits: 0, faults: 0, total: 0 };
+    if (algorithm === 'FIFO') return simulateFIFO(pages, frameCount);
+    if (algorithm === 'LRU') return simulateLRU(pages, frameCount);
+    return simulateOptimal(pages, frameCount);
+  }
+}
+
+export async function runComparisonFromPython(pages, frameCount) {
+  try {
+    const res = await fetch(`${API_BASE}/compare`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pages, frameCount }),
+    });
+    if (!res.ok) throw new Error('API response not ok');
+    return await res.json();
+  } catch {
+    const fifo = simulateFIFO(pages, frameCount);
+    const lru = simulateLRU(pages, frameCount);
+    const optimal = simulateOptimal(pages, frameCount);
+    const prevFifo = frameCount > 1 ? simulateFIFO(pages, frameCount - 1) : null;
+    return {
+      FIFO: fifo,
+      LRU: lru,
+      OPTIMAL: optimal,
+      belady: {
+        fifo_anomaly_occurs: Boolean(prevFifo && fifo.faults > prevFifo.faults),
+        low_frames: Math.max(1, frameCount - 1),
+        high_frames: frameCount,
+        focus_faults: {
+          FIFO: {
+            [Math.max(1, frameCount - 1)]: prevFifo ? prevFifo.faults : fifo.faults,
+            [frameCount]: fifo.faults,
+          },
+        },
+      },
+    };
+  }
+}
+
+export async function runThrashingFromPython(allocatedFrames, workingSetSize = 5) {
+  try {
+    const res = await fetch(`${API_BASE}/thrashing`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ allocatedFrames, workingSetSize }),
+    });
+    if (!res.ok) throw new Error('API response not ok');
+    return await res.json();
+  } catch {
+    const isThrashing = allocatedFrames <= 2;
+    const cpuTime =
+      allocatedFrames === 1
+        ? 8
+        : allocatedFrames === 2
+          ? 22
+          : allocatedFrames === 3
+            ? 55
+            : allocatedFrames === 4
+              ? 78
+              : 94;
+    return {
+      gauge: {
+        allocatedFrames,
+        cpuTime,
+        ioTime: 100 - cpuTime,
+        isThrashing,
+      },
+    };
+  }
 }
